@@ -4245,6 +4245,8 @@ class MainWindow(MainWindowDialogMixin, QMainWindow):
         whether from the Settings dialog's OK button or an Import Settings…
         round-trip — persists to disk and pushes each changed value out to the
         live connection/UI it affects."""
+        if self._performance_surface is not None and not self._performance_surface_family:
+            self._performance_surface.apply_sync_setting()
         old_connection = (self._host, self._ctrl_port, self._stream_port, self._pull_mode, self._fps)
         new_connection = (self._settings.kronos_host, self._settings.ctrl_port,
                           self._settings.stream_port, self._settings.pull_mode, self._settings.max_fps)

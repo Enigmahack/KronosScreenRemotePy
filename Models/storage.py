@@ -403,7 +403,7 @@ _SCALAR_FIELDS = (
     "librarian_full_sync_on_launch", "librarian_force_destructive_write", "librarian_preserve_placement_order", "librarian_sync_mode",
     "convert_arp_next_slot", "convert_unknown_program_identity",
     "proactive_sysex_polling", "sysex_poll_interval_sec", "sysex_poll_on_changes", "sysex_reply_poll_ms",
-    "midi_output_channel", "value_slider_cc", "pull_names_on_change",
+    "midi_output_channel", "value_slider_cc", "pull_names_on_change", "surface_sync_automatically",
     "vu_device_id", "sample_editor_output_device_id", "file_manager_default_local_folder",
     "file_manager_default_remote_folder", "last_file_dir",
     "sample_undo_byte_cap_mb", "sample_workspace_root", "sample_zone_create_position",

@@ -214,11 +214,11 @@ class SysExService(QObject):
     tx_activity = Signal()              # a MIDI message was sent
     link_changed = Signal(bool)         # bridge TCP connection state
     value_slider_changed = Signal(int)  # incoming CC# == value_slider_cc (0-127)
-    drum_track_changed = Signal(int, bool, int)  # object type, enabled, transport generation
-    karma_changed = Signal(int, bool, int)
-    karma_latch_changed = Signal(int, bool, int)
-    control_assign_changed = Signal(int, int, int)
-    master_volume_changed = Signal(int, int, int)
+    drum_track_changed = Signal(int, bool, int, int)  # object, value, transport and performance epochs
+    karma_changed = Signal(int, bool, int, int)
+    karma_latch_changed = Signal(int, bool, int, int)
+    control_assign_changed = Signal(int, int, int, int)
+    master_volume_changed = Signal(int, int, int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -573,7 +573,7 @@ class SysExService(QObject):
                 and raw[5] in (0, 1) and raw[6:10] == b"\x00\x00\x0a\x00"
                 and raw[10:12] == b"\x00\x00" and raw[12] in (0, 1)
                 and raw[13] == 0xF7):
-            self.drum_track_changed.emit(raw[5], bool(raw[12]), self._loop_gen)
+            self.drum_track_changed.emit(raw[5], bool(raw[12]), self._loop_gen, self._performance_epoch)
             return
 
         if (not self.is_nautilus and len(raw) == 14 and raw[:2] == b"\xf0\x42"
@@ -583,7 +583,7 @@ class SysExService(QObject):
                 and raw[10:12] == b"\x00\x00" and raw[12] in (0, 1)
                 and raw[13] == 0xF7):
             signal = self.karma_latch_changed if raw[8] == 3 else self.karma_changed
-            signal.emit(0 if raw[5] == 0 else 1, bool(raw[12]), self._loop_gen)
+            signal.emit(0 if raw[5] == 0 else 1, bool(raw[12]), self._loop_gen, self._performance_epoch)
             return
 
         if (not self.is_nautilus and len(raw) == 14 and raw[:2] == b"\xf0\x42"
@@ -591,14 +591,15 @@ class SysExService(QObject):
                 and raw[5] in (26, 27) and raw[6:10] == b"\x00\x00\x03\x00"
                 and raw[10:12] == b"\x00\x00" and raw[12] <= 7
                 and raw[13] == 0xF7):
-            self.control_assign_changed.emit(raw[5] - 26, raw[12], self._loop_gen)
+            self.control_assign_changed.emit(raw[5] - 26, raw[12], self._loop_gen, self._performance_epoch)
             return
 
         if (not self.is_nautilus and len(raw) == 14 and raw[:2] == b"\xf0\x42"
                 and raw[2] & 0xF0 == 0x30 and raw[3:5] == b"\x68\x43"
                 and raw[5] in (7, 24) and raw[6:12] == b"\x00\x00\x0c\x00\x00\x00"
                 and raw[12] <= 127 and raw[13] == 0xF7):
-            self.master_volume_changed.emit(0 if raw[5] == 7 else 1, raw[12], self._loop_gen)
+            self.master_volume_changed.emit(0 if raw[5] == 7 else 1, raw[12], self._loop_gen,
+                                            self._performance_epoch)
             return
 
         # Program Bank Types (func 0x61): pushed whenever a bank is reformatted or a PCG is loaded.

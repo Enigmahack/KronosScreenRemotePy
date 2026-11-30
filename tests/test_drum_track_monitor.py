@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from Core.kronos_sysex import encode_7to8
 from Core.midi_bridge import MidiBridgeClient
 from Core.sysex_service import DumpGate, SysExService
+from Models.app_settings import AppSettings
 from Views.kronos_perf_surface import KronosPerfSurface
 
 
@@ -235,6 +236,10 @@ class Main(QWidget):
         self._is_nautilus = False
         self._daemon_booting = False
         self._current_mode = 3
+        self._settings = AppSettings()
+
+    def _ctrl_send(self, command):
+        pass
 
 
 main = Main()
@@ -386,6 +391,90 @@ bridge.master = 79
 service.link_changed.emit(True)
 wait_until(lambda: surface.master_volume == 79 and not surface._drum_reading)
 assert surface.sliders[8].value() == 79
+
+# Manual mode stops snapshots, keeps live updates, and refreshes on demand.
+assert not surface._sync_button.isVisible()
+main._settings.surface_sync_automatically = False
+surface.apply_sync_setting()
+assert surface._sync_button.isVisible()
+before = len(bridge.sent)
+service._on_raw_message(bytes((0xC0, 3)))
+surface._monitor_drum_track()
+QTest.qWait(1100)
+assert len(bridge.sent) == before and surface.master_volume is None
+service._on_raw_message(master_event(1, 37))
+app.processEvents()
+assert surface.master_volume == 37 and len(bridge.sent) == before
+bridge.master = 68
+surface._sync_button.click()
+wait_until(lambda: surface.master_volume == 68 and not surface._drum_reading)
+assert len(bridge.sent) == before + 1 and bridge.sent[-1][4] == 0x74
+before = len(bridge.sent)
+bridge.master = 73
+surface._sync_button.click()
+wait_until(lambda: surface.master_volume == 73 and not surface._drum_reading)
+assert len(bridge.sent) == before + 1
+
+# A notification queued before a patch change cannot populate its successor.
+def queued_old_notification():
+    service._on_raw_message(master_event(1, 111))
+    service._on_raw_message(bytes((0xC0, 9)))
+
+
+worker = threading.Thread(target=queued_old_notification)
+worker.start()
+worker.join()
+surface._monitor_drum_track()
+app.processEvents()
+assert surface.master_volume is None and not surface.sliders[8].isEnabled()
+surface._sync_button.click()
+wait_until(lambda: surface.master_volume == 73 and not surface._drum_reading)
+
+# A manual request waits for the gate.
+token = service._dump_gate.begin()
+before = len(bridge.sent)
+surface._sync_button.click()
+QTest.qWait(1100)
+assert len(bridge.sent) == before and surface._manual_sync_pending
+surface.apply_sync_setting()
+assert surface._manual_sync_pending
+service._dump_gate.end(token)
+wait_until(lambda: len(bridge.sent) == before + 1 and not surface._drum_reading)
+
+# A queued request does not follow a patch change.
+token = service._dump_gate.begin()
+before = len(bridge.sent)
+surface._sync_button.click()
+QTest.qWait(100)
+service._on_raw_message(bytes((0xC0, 4)))
+surface._monitor_drum_track()
+service._dump_gate.end(token)
+QTest.qWait(1100)
+assert len(bridge.sent) == before and not surface._manual_sync_pending
+assert "sync canceled" in surface.windowTitle().lower()
+surface._sync_button.click()
+wait_until(lambda: surface.master_volume == 73 and not surface._drum_reading)
+assert surface.windowTitle() == "Kronos Performance Surface"
+bridge.short = True
+surface._sync_button.click()
+QTest.qWait(2400)
+wait_until(lambda: not surface._drum_reading)
+assert service._dump_gate.background_uncertain
+assert surface.master_volume is None and surface.karma_enabled is None, (
+    surface.master_volume, surface.karma_enabled, surface._drum_reading,
+    surface._drum_context, surface.windowTitle())
+assert not surface.sliders[8].isEnabled() and not surface._sync_button.isEnabled()
+assert "reconnect" in surface._sync_button.toolTip().lower()
+assert "sync failed" in surface.windowTitle().lower()
+surface.main_buttons[0][0].click()
+assert "sync failed" in surface.windowTitle().lower()
+bridge.short = False
+service._dump_gate.new_generation()
+main._settings.surface_sync_automatically = True
+surface.apply_sync_setting()
+wait_until(lambda: surface.master_volume == 73 and not surface._drum_reading)
+assert not surface._sync_button.isVisible()
+assert surface.windowTitle() == "Kronos Performance Surface"
 surface.close()
 assert surface.drum_track_enabled is None
 assert surface.master_volume is None and not surface.sliders[8].isEnabled()

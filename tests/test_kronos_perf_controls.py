@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -14,14 +15,38 @@ from PySide6.QtTest import QTest
 
 from Core.stream_receiver import StreamReceiver
 from Models.app_settings import AppSettings
+import Models.storage
 from Views.kronos_perf_surface import KronosPerfSurface
 from Views.main_window import MainWindow
 from Views.nautilus_perf_surface import NautilusPerfSurface
+from Views.settings_window import SettingsWindow
 from Views.testing_dialogs import ButtonInjectorWindow
 
 app = QApplication.instance() or QApplication([])
 with tempfile.TemporaryDirectory(prefix="kr_perf_controls_") as data:
     os.environ["KRONOS_DATA_DIR"] = data
+    settings = AppSettings()
+    dialog = SettingsWindow(settings, initial_tab="Surface Control")
+    group = dialog._tabs.currentWidget()
+    assert group.tabText(group.currentIndex()) == "Surface Control"
+    assert dialog._surface_auto_sync.isChecked()
+    assert dialog._surface_auto_sync.toolTip() == (
+        "When this is enabled, control surface states are synchronized when changes are made automatically.")
+    dialog._surface_auto_sync.setChecked(False)
+    dialog.reject()
+    assert settings.surface_sync_automatically
+    dialog = SettingsWindow(settings, initial_tab="Surface Control")
+    dialog._surface_auto_sync.setChecked(False)
+    dialog._save_to_settings_no_close()
+    assert not settings.surface_sync_automatically
+    dialog._surface_auto_sync.setChecked(True)
+    dialog._save()
+    assert settings.surface_sync_automatically
+    settings.surface_sync_automatically = False
+    Models.storage.save_settings_async(settings)
+    assert Models.storage.flush_settings()
+    assert not Models.storage.load_settings().surface_sync_automatically
+
     remote = MainWindow(AppSettings())
     remote._host = "127.0.0.1"
     remote._receiver = StreamReceiver(remote._host, 7373, False, 15)
@@ -34,6 +59,20 @@ with tempfile.TemporaryDirectory(prefix="kr_perf_controls_") as data:
     remote.show_performance_surface()
     panel = remote._performance_surface
     assert isinstance(panel, KronosPerfSurface) and panel.isVisible()
+    assert panel._settings_gear.isVisible() and not panel._sync_button.isVisible()
+    with patch("Utils.settings_gear.open_settings") as open_settings:
+        panel._settings_gear.click()
+        open_settings.assert_called_once_with("Surface Control")
+    remote._settings.kronos_host = remote._host
+    remote._settings.surface_sync_automatically = False
+    with patch.object(remote, "_apply_midi_settings"), patch.object(remote, "_save_settings_soon"):
+        remote._apply_settings_side_effects(remote._settings.vga_mirror_enabled,
+            remote._settings.screensaver_timeout, remote._settings.debug_logging,
+            remote._settings.hide_data_input, remote._settings.hide_value_input)
+    assert panel._sync_button.isVisible()
+    remote._settings.surface_sync_automatically = True
+    panel.apply_sync_setting()
+    assert not panel._sync_button.isVisible()
     assert not panel.sliders[8].isEnabled()
     assert "unavailable" in panel.sliders[8].toolTip()
     app.processEvents()

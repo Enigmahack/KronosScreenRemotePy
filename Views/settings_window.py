@@ -135,6 +135,7 @@ class SettingsWindow(QDialog):
                                  ("Input Mapping", self._build_input_mapping_tab),
                                  ("Macros", self._build_macros_tab))),
             ("Tools", (("MIDI/SysEx", self._build_midi_tab),
+                       ("Surface Control", self._build_surface_control_tab),
                        ("Librarian", self._build_librarian_tab),
                        ("Sample Editor", self._build_sample_editor_tab),
                        ("File Manager", self._build_file_manager_tab),
@@ -704,6 +705,18 @@ class SettingsWindow(QDialog):
         vb.addStretch()
         return w
 
+    def _build_surface_control_tab(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        self._surface_auto_sync = QCheckBox("Sync State Automatically")
+        self._surface_auto_sync.setToolTip(
+            "When this is enabled, control surface states are synchronized when changes are made automatically.")
+        layout.addWidget(self._surface_auto_sync)
+        layout.addWidget(_hint("When off, use Sync State on the surface to read the current state. "
+                               "Live notifications still update the surface."))
+        layout.addStretch()
+        return w
+
     def _build_librarian_tab(self) -> QWidget:
         w = QWidget()
         vb = QVBoxLayout(w)
@@ -1036,6 +1049,7 @@ class SettingsWindow(QDialog):
         self._poll_interval.setCurrentIndex(idx if idx >= 0 else _POLL_INTERVALS.index(60))
         self._poll_interval.setEnabled(s.proactive_sysex_polling)
         self._slider_cc.setText(str(s.value_slider_cc))
+        self._surface_auto_sync.setChecked(s.surface_sync_automatically)
 
         # Librarian
         idx = self._merge_behavior.findData(s.merge_behavior)
@@ -1131,6 +1145,7 @@ class SettingsWindow(QDialog):
         s.proactive_sysex_polling = self._proactive_poll.isChecked()
         s.sysex_poll_interval_sec = self._poll_interval.currentData() or 60
         s.value_slider_cc         = _parse_value_slider_cc(self._slider_cc.text())
+        s.surface_sync_automatically = self._surface_auto_sync.isChecked()
 
         # Librarian
         s.merge_behavior                  = self._merge_behavior.currentData()
@@ -1573,6 +1588,7 @@ class SettingsWindow(QDialog):
         s.proactive_sysex_polling = self._proactive_poll.isChecked()
         s.sysex_poll_interval_sec = self._poll_interval.currentData() or 60
         s.value_slider_cc         = _parse_value_slider_cc(self._slider_cc.text())
+        s.surface_sync_automatically = self._surface_auto_sync.isChecked()
         s.merge_behavior         = self._merge_behavior.currentData()
         s.merge_preserve_duplicate_programs = self._preserve_dup_progs.isChecked()
         s.merge_preserve_duplicate_combis   = self._preserve_dup_combis.isChecked()

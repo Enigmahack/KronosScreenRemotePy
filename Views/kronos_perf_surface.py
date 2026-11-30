@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from Views.nautilus_perf_surface import BUTTON_STYLE, PerformanceKnob
 from Core.button_codes import btn, btn_down, btn_up
+from Utils import settings_gear
 
 
 class _UnlabelledKnob(PerformanceKnob):
@@ -83,6 +84,9 @@ class KronosPerfSurface(QGraphicsView):
         self._drum_revision = 0
         self._state_revisions = {"drum": 0, "karma": 0, "assign": 0, "latch": 0, "master": 0}
         self._drum_reading = False
+        self._drum_read_manual = False
+        self._manual_sync_pending = False
+        self._sync_notice = None
         self._master_pending = None
         self._master_sending = False
         self._master_timer = QTimer(self)
@@ -114,6 +118,23 @@ class KronosPerfSurface(QGraphicsView):
         self._scene = QGraphicsScene(self)
         self._scene.setSceneRect(scene_left, 0, scene_width, height)
         self.setScene(self._scene)
+
+        self._settings_gear = settings_gear.make_gear_button("Surface Control", panel)
+        self._settings_gear.setGeometry(1104, 5, 28, 28)
+        self._settings_gear.setAccessibleName("Surface Control settings")
+        self._settings_gear.setStyleSheet(
+            "QToolButton { font-size: 16px; color: white; background: transparent; padding: 0; }"
+        )
+        self._sync_button = QPushButton("Sync State", panel)
+        self._sync_button.setGeometry(185, 7, 90, 24)
+        self._sync_button.setStyleSheet(
+            BUTTON_STYLE + "QPushButton:disabled { color: #777; border-color: #333; background: #222; }"
+        )
+        self._sync_button.setToolTip("Read the current control surface state from the instrument.")
+        self._sync_button.setEnabled(False)
+        self._sync_button.clicked.connect(self._sync_state)
+        self._sync_auto_applied = self._auto_sync()
+        self._sync_button.setVisible(not self._sync_auto_applied)
 
         self.knobs = []
         self.main_buttons = [[], []]
@@ -303,6 +324,46 @@ class KronosPerfSurface(QGraphicsView):
         self._session = (self._mw._receiver, self._mw._host) if self._mw else None
         self._reset_drum_track()
 
+    def _auto_sync(self):
+        settings = getattr(self._mw, "_settings", None)
+        return getattr(settings, "surface_sync_automatically", True)
+
+    def apply_sync_setting(self):
+        auto = self._auto_sync()
+        self._sync_button.setVisible(not auto)
+        if auto != self._sync_auto_applied:
+            self._manual_sync_pending = False
+            self._sync_auto_applied = auto
+        self._monitor_drum_track()
+        self._refresh_sync_button()
+
+    def _sync_state(self):
+        self._monitor_drum_track()
+        if self._drum_context is not None and not self._drum_reading:
+            self._manual_sync_pending = True
+            self._monitor_drum_track()
+
+    def _refresh_sync_button(self):
+        if not hasattr(self, "_sync_button"):
+            return
+        svc = self._mw._sysex_service if self._mw else None
+        uncertain = svc is not None and svc._dump_gate.background_uncertain
+        busy = self._manual_sync_pending or self._drum_reading
+        self._sync_button.setEnabled(self._drum_context is not None and not uncertain and not busy)
+        self._sync_button.setText("Waiting..." if self._manual_sync_pending else
+                                  "Syncing..." if self._drum_reading else "Sync State")
+        if uncertain:
+            tooltip = "Reconnect after an incomplete SysEx operation."
+        elif self._drum_context is None:
+            tooltip = "Connect with MIDI monitoring enabled and select Program or Combi."
+        elif self._manual_sync_pending:
+            tooltip = "Waiting for another SysEx operation to finish."
+        elif self._drum_reading:
+            tooltip = "Reading the current control surface state."
+        else:
+            tooltip = "Read the current control surface state from the instrument."
+        self._sync_button.setToolTip(tooltip)
+
     def _reset_drum_track(self):
         self._drum_context = None
         self._drum_revision += 1
@@ -311,10 +372,12 @@ class KronosPerfSurface(QGraphicsView):
         self.karma_latch_enabled = None
         self.control_assign = None
         self.master_volume = None
+        self._manual_sync_pending = False
         self._master_pending = None
         self._master_timer.stop()
         self._refresh_indicators()
         self._refresh_master()
+        self._refresh_sync_button()
 
     def _refresh_master(self):
         if not hasattr(self, "sliders") or len(self.sliders) < 9:
@@ -364,14 +427,31 @@ class KronosPerfSurface(QGraphicsView):
         context = (self._session, mode, svc.bridge, svc._loop_gen,
                    svc._performance_epoch, svc._last_bank_id, svc.performance_display)
         if context != self._drum_context:
+            canceled = self._manual_sync_pending
             self._reset_drum_track()
             self._drum_context = context
-        if (all(value is not None for value in (self.drum_track_enabled, self.karma_enabled,
-                                                self.control_assign, self.karma_latch_enabled,
-                                                self.master_volume))
-                or self._drum_reading):
+            if canceled:
+                self._sync_notice = "sync canceled after performance change; retry"
+                self.setWindowTitle(f"Kronos Performance Surface - {self._sync_notice}")
+        self._refresh_sync_button()
+        if self._drum_reading or (not self._auto_sync() and not self._manual_sync_pending):
             return
+        if (not self._manual_sync_pending
+                and all(value is not None for value in (self.drum_track_enabled, self.karma_enabled,
+                                                       self.control_assign, self.karma_latch_enabled,
+                                                       self.master_volume))):
+            return
+        if svc._dump_gate.background_uncertain:
+            self._manual_sync_pending = False
+            self._refresh_sync_button()
+            return
+        if svc._dump_gate.active:
+            self._refresh_sync_button()
+            return
+        self._drum_read_manual = self._manual_sync_pending
+        self._manual_sync_pending = False
         self._drum_reading = True
+        self._refresh_sync_button()
         revision = (self._drum_revision, self._state_revisions.copy())
 
         def read():
@@ -390,41 +470,55 @@ class KronosPerfSurface(QGraphicsView):
         self._monitor_drum_track()
         self._drum_reading = False
         if (self.isVisible() and context == self._drum_context
-                and revision[0] == self._drum_revision and value is not None):
+                and revision[0] == self._drum_revision):
+            svc = self._mw._sysex_service
+            if value is None and self._drum_read_manual and svc._dump_gate.active \
+                    and not svc._dump_gate.background_uncertain:
+                self._manual_sync_pending = True
+            states = value if value is not None else (None,) * 5
             for key, attr, state in zip(("drum", "karma", "assign", "latch", "master"),
-                                        ("drum_track_enabled", "karma_enabled",
-                                         "control_assign", "karma_latch_enabled", "master_volume"), value):
+                                        ("drum_track_enabled", "karma_enabled", "control_assign",
+                                         "karma_latch_enabled", "master_volume"), states):
                 if revision[1][key] == self._state_revisions[key]:
                     setattr(self, attr, state)
+            if value is None and not self._manual_sync_pending:
+                self._sync_notice = "sync failed; " + (
+                    "reconnect" if svc._dump_gate.background_uncertain else "retry")
+                self.setWindowTitle(f"Kronos Performance Surface - {self._sync_notice}")
+            elif value is not None:
+                self._sync_notice = None
+                self.setWindowTitle("Kronos Performance Surface")
             self._refresh_indicators()
             self._refresh_master()
+        self._refresh_sync_button()
 
-    def _on_drum_track_changed(self, obj, enabled, generation):
-        self._on_surface_state(obj, "drum", "drum_track_enabled", enabled, generation)
+    def _on_drum_track_changed(self, obj, enabled, generation, epoch):
+        self._on_surface_state(obj, "drum", "drum_track_enabled", enabled, generation, epoch)
 
-    def _on_karma_changed(self, obj, enabled, generation):
-        self._on_surface_state(obj, "karma", "karma_enabled", enabled, generation)
+    def _on_karma_changed(self, obj, enabled, generation, epoch):
+        self._on_surface_state(obj, "karma", "karma_enabled", enabled, generation, epoch)
 
-    def _on_karma_latch_changed(self, obj, enabled, generation):
-        self._on_surface_state(obj, "latch", "karma_latch_enabled", enabled, generation)
+    def _on_karma_latch_changed(self, obj, enabled, generation, epoch):
+        self._on_surface_state(obj, "latch", "karma_latch_enabled", enabled, generation, epoch)
 
-    def _on_control_assign_changed(self, obj, value, generation):
-        self._on_surface_state(obj, "assign", "control_assign", value, generation)
+    def _on_control_assign_changed(self, obj, value, generation, epoch):
+        self._on_surface_state(obj, "assign", "control_assign", value, generation, epoch)
 
-    def _on_master_volume_changed(self, obj, value, generation):
-        self._on_surface_state(obj, "master", "master_volume", value, generation)
+    def _on_master_volume_changed(self, obj, value, generation, epoch):
+        self._on_surface_state(obj, "master", "master_volume", value, generation, epoch)
 
     def _on_midi_link_changed(self, connected):
         self._reset_drum_track()
         if connected:
             self._monitor_drum_track()
 
-    def _on_surface_state(self, obj, key, attr, value, generation):
+    def _on_surface_state(self, obj, key, attr, value, generation, epoch):
         mw = self._mw
         if (not self.isVisible() or mw is None or self._session != (mw._receiver, mw._host)
                 or not mw._receiver or mw._is_nautilus or mw._daemon_booting
                 or not mw._sysex_service.can_dump
                 or generation != mw._sysex_service._loop_gen
+                or epoch != mw._sysex_service._performance_epoch
                 or mw._current_mode != (3 if obj == 0 else 2)):
             return
         self._monitor_drum_track()
@@ -513,7 +607,8 @@ class KronosPerfSurface(QGraphicsView):
         if mw._daemon_booting:
             self.setWindowTitle("Kronos Performance Surface - command not sent: instrument booting")
             return False
-        self.setWindowTitle("Kronos Performance Surface")
+        self.setWindowTitle("Kronos Performance Surface" +
+                            (f" - {self._sync_notice}" if self._sync_notice else ""))
         mw._ctrl_send(command)
         return True
 

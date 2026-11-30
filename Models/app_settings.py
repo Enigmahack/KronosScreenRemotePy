@@ -96,6 +96,7 @@ class AppSettings:
 
     # MIDI bridge (port 9875) — SysEx tool, Set List viewer, name caching
     midi_monitor_enabled: bool = True
+    surface_sync_automatically: bool = True
 
     # Merge Window -> Local Library duplication policy (mirrors AppSettings.cs's
     # MergePreserveDuplicatePrograms/Combis). When True, placing a staged object whose
