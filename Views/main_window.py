@@ -2217,7 +2217,7 @@ class MainWindow(MainWindowDialogMixin, QMainWindow):
         self._act_sample_editor = tools_menu.addAction("Sample &Editor…")
         self._act_sample_editor.triggered.connect(self.on_show_sample_editor)
         self._act_performance_surface = tools_menu.addAction("Performance Surface…")
-        self._act_performance_surface.setToolTip("Available while connected to a Nautilus.")
+        self._act_performance_surface.setToolTip("Available while connected to an instrument.")
         self._act_performance_surface.setEnabled(False)
         self._act_performance_surface.triggered.connect(self.show_performance_surface)
         # C# MainWindow.xaml: MNU_FileManager lives in MENU_Tools, after Librarian/
@@ -2989,8 +2989,9 @@ class MainWindow(MainWindowDialogMixin, QMainWindow):
         anywhere in this file), so there's nothing to un-light on Nautilus
         specifically."""
         self._bank_menu.menuAction().setEnabled(not self._is_nautilus)
-        self._act_performance_surface.setEnabled(self._is_nautilus and self._receiver is not None)
-        if not self._is_nautilus and self._performance_surface is not None:
+        self._act_performance_surface.setEnabled(self._receiver is not None)
+        if (self._performance_surface is not None
+                and self._performance_surface_family != self._is_nautilus):
             self._performance_surface.close()
         for a in self._act_modes:
             a.setVisible(not self._is_nautilus)

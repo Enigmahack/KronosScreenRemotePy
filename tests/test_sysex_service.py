@@ -122,6 +122,16 @@ svc._on_raw_message(bytes([0xF0, 0x42, 0x30, 0x68, 0x38, 0x00, 0x00] + [0] * 23 
 check("bank-digest push refreshes even with poll-on-changes off", len(br.perf_requests()) - base == 1)
 svc.stop()
 
+# A wake during a guarded dump must run when the gate opens.
+svc, br = make(); settle(0.3)
+base = len(br.perf_requests())
+tok = svc._dump_gate.begin()
+svc._wake.set(); settle(0.3)
+check("refresh waits for the dump gate", len(br.perf_requests()) == base)
+svc._dump_gate.end(tok); settle(0.4)
+check("refresh resumes after the dump gate", len(br.perf_requests()) == base + 1)
+svc.stop()
+
 # ---------------------------------------------------------------- proactive polling
 svc, br = make(); settle(0.3)
 base = len(br.perf_requests())

@@ -283,7 +283,7 @@ class MidiBridgeClient(QThread):
 
     # ── Sending ──────────────────────────────────────────────────────────────
 
-    def send_bytes(self, data: bytes) -> bool:
+    def send_bytes(self, data: bytes, guard: Optional[Callable[[], bool]] = None) -> Optional[bool]:
         """Inject raw MIDI/SysEx bytes into the Kronos (daemon splits >4096B writes)."""
         with self._sock_lock:
             sock = self._sock
@@ -291,8 +291,21 @@ class MidiBridgeClient(QThread):
             return False
         try:
             with self._send_lock:
+                if guard is not None:
+                    with self._sock_lock:
+                        if self._sock is not sock:
+                            return None
+                    if not guard():
+                        return None
+                    with self._sock_lock:
+                        if self._sock is not sock:
+                            return None
                 for i in range(0, len(data), 4096):
                     sock.sendall(data[i:i + 4096])
+                if guard is not None:
+                    with self._sock_lock:
+                        if self._sock is not sock:
+                            return False
             # Queued cross-thread signal → safe to emit from the caller's thread.
             self.message_sent.emit(len(data))
             return True

@@ -22,6 +22,7 @@ class MainWindowDialogMixin:
         self._button_injector = None
         self._sample_editor_win = None
         self._performance_surface = None
+        self._performance_surface_family = None
 
     def show_object_info(self, obj_type: str, bank: int, number: int,
                         name: str, properties: dict):
@@ -54,11 +55,22 @@ class MainWindowDialogMixin:
         self._button_injector.activateWindow()
 
     def show_performance_surface(self):
-        if not self._is_nautilus or self._receiver is None:
+        if self._receiver is None:
             return
+        if self._performance_surface is not None and self._performance_surface_family != self._is_nautilus:
+            self._performance_surface.close()
+            self._performance_surface.deleteLater()
+            self._performance_surface = None
         if self._performance_surface is None:
-            from Views.nautilus_perf_surface import NautilusPerfSurface
-            self._performance_surface = NautilusPerfSurface(self)
+            if self._is_nautilus:
+                from Views.nautilus_perf_surface import NautilusPerfSurface
+                self._performance_surface = NautilusPerfSurface(self)
+            else:
+                from Views.kronos_perf_surface import KronosPerfSurface
+                self._performance_surface = KronosPerfSurface(self)
+            self._performance_surface_family = self._is_nautilus
+        if not self._is_nautilus:
+            self._performance_surface.bind_session()
         self._performance_surface.show()
         self._performance_surface.raise_()
         self._performance_surface.activateWindow()

@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="kr_perf_menu_") as data:
     remote._is_nautilus = False
     remote._apply_device_family_ui()
     remote.show_performance_surface()
-    assert not action.isEnabled() and remote._performance_surface is None
+    assert action.isEnabled() and remote._performance_surface is not None
     remote._is_nautilus = True
     remote._apply_device_family_ui()
     remote._daemon_booting = False
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="kr_perf_menu_") as data:
     remote._is_nautilus = False
     remote._apply_device_family_ui()
     assert sent[-1] == "BTN_UP 19"
-    assert not action.isEnabled() and not panel.isVisible()
+    assert action.isEnabled() and not panel.isVisible()
     count = len(sent)
     panel.buttons["LATCH"].click()
     assert len(sent) == count
